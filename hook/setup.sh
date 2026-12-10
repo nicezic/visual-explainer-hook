@@ -11,6 +11,7 @@ has()  { command -v "$1" >/dev/null; }
 
 echo "1. Tools"
 for t in jq node pi; do if has "$t"; then ok "$t"; else miss "$t (install it, then run this again)"; fi; done
+has ps && ok "ps (finds killed runs' scratch dirs)" || miss "ps (procps): without it a killed run's scratch dir is never removed"
 if has bwrap; then ok "box: bwrap"; elif has sandbox-exec; then ok "box: sandbox-exec"
 else miss "box: install bwrap (bubblewrap); without a box no explainer runs"; fi
 if [ "$(uname)" = Darwin ]; then has perl && ok "perl (stands in for setsid and flock)" || miss "perl"

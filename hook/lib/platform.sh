@@ -40,16 +40,20 @@ box_run() {
   esac
 }
 
-# scratch_new: print this run's scratch dir, named after the run's pid, after removing those of dead runs (a killed run
-# cannot remove its own). `exec sh` makes $PPID this job's pid on bash 3.2 too, which has no $BASHPID.
+# scratch_new: set SCRATCH to a new scratch dir, ve-box.<pid>.<random>, after removing this user's dirs whose run is
+# gone (a killed run cannot remove its own). Random: /tmp may be shared. Call it directly, never in $(...): the pid
+# would be that subshell's. `exec sh` makes $PPID the caller's pid on bash 3.2 too, which has no $BASHPID.
 scratch_new() {
-  local d pid; pid=$(exec sh -c 'echo "$PPID"')
-  for d in "${TMPDIR:-/tmp}"/ve-box.*; do [ -d "$d" ] && ! kill -0 "${d##*.}" 2>/dev/null && rm -rf "$d"; done
-  echo "${TMPDIR:-/tmp}/ve-box.$pid"
+  local d p pid; pid=$(exec sh -c 'echo "$PPID"')
+  command -v ps >/dev/null && for d in "${TMPDIR:-/tmp}"/ve-box.*; do   # no ps: no sweep, rather than all
+    p=${d##*/ve-box.}; p=${p%%.*}
+    [ -d "$d" ] && [ -O "$d" ] && ! ps -p "$p" >/dev/null 2>&1 && rm -rf "$d"
+  done
+  SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/ve-box.$pid.XXXXXX")
 }
-# scratch_fresh <scratch>: reset it to a fresh copy of the pi profile, before every pi call. -L copies the catalog, not
-# its link; a dangling link is skipped.
+# scratch_fresh <scratch>: empty it (never remove it: the name must stay ours) and put a fresh copy of the pi profile
+# in it, before every pi call. -L copies the catalog, not its link; a dangling link is skipped.
 scratch_fresh() {
-  local f; rm -rf "$1" && mkdir -m 700 "$1" "$1/pi-agent" || return 1
+  local f; rm -rf "$1"/* "$1"/.[!.]* && mkdir "$1/pi-agent" || return 1
   for f in "$D/pi-agent"/* "$D/pi-agent"/.[!.]*; do [ -e "$f" ] && cp -RL "$f" "$1/pi-agent/"; done; return 0
 }

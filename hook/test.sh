@@ -9,6 +9,7 @@ mkdir -p "$t/bin" "$t/runs" "$t/pi-agent"; echo '{}' >"$s/catalog.json"; ln -s "
 cat >"$t/bin/pi" <<EOF
 #!/bin/sh
 { echo x >>"\$TMPDIR/pi-agent/models-store.json"; } 2>/dev/null && echo ok >>"$t/runs/catalog"
+o=\${TMPDIR##*/ve-box.}; kill -0 "\${o%%.*}" 2>/dev/null && echo alive >>"$t/runs/owner" || echo dead >>"$t/runs/owner"
 [ -f "\$TMPDIR/pi-agent/planted" ] && echo seen >>"$t/runs/planted"; touch "\$TMPDIR/pi-agent/planted"
 cat >"$t/runs/stdin"; printf "%s\n" "\$@" >>"$t/runs/calls"; printf "%s\n" "\$@" >"$t/runs/args"
 p=; for a in "\$@"; do [ "\$p" = --session ] && jq -cn --rawfile s "$t/runs/stdin" '{type:"message",message:{role:"user",content:[{type:"text",text:\$s}]}}' >>"\$a"; p=\$a; done
@@ -79,6 +80,7 @@ check "run file for status.sh"      "$(grep -l '"type":"session"' "$t"/runs/turn
 sid=s4; rm -f "$t/ok" "$t/runs/calls"; touch "$t/page"; run page 'draw a page' "$long" >/dev/null; rm -f "$t/page"
 check "first call writes only"      "$(grep -A1 -x -e --tools "$t/runs/calls" | grep -v -x -e --tools -e -- | paste -sd' ' -)" "write write,edit"
 check "repair lists the problems"   "$(head -c 27 "$t/runs/stdin")" "The script checked the page"
+check "scratch dir names a live owner" "$(sort -u "$t/runs/owner")" alive
 check "repair call gets a fresh profile copy" "$(cat "$t/runs/planted" 2>/dev/null | grep -c seen)" 0
 check "repair in the same session"  "$(grep -A1 -x -e --session "$t/runs/calls" | grep -v -x -e --session -e -- | uniq | wc -l | tr -d ' ')" 1
 touch "$t/ok"; run next 'ask after the page' "$long" >/dev/null; rm -f "$t/ok"
@@ -102,9 +104,9 @@ check "wide page dir: no explainer runs" "$(grep -c ran "$t/runs/probe")$([ -s "
 printf 'a minimax/MiniMax-M4:low\nb qwen-token-plan/qwen4-max-preview\n' >"$t/models"   # jobs from the models loop too (no EXIT trap there)
 TMPDIR=$s/tmp run boxed3 'try from the models file' "$long" >/dev/null; rm -f "$t/models"
 check "no scratch dir left behind"  "$(left)" 0
-dead=$(sh -c 'echo $$'); mkdir -p "$s/tmp/ve-box.$dead/pi-agent" "$s/tmp/ve-box.$$"   # a killed run's (its pid is gone), and a live one's
+dead=$(sh -c 'echo $$'); mkdir -p "$s/tmp/ve-box.$dead.x/pi-agent" "$s/tmp/ve-box.$$.x"   # a killed run's (its pid is gone), and a live one's
 TMPDIR=$s/tmp run sweep 'a turn after a killed run' "$long" >/dev/null
-check "next run sweeps a killed run's scratch" "$([ -d "$s/tmp/ve-box.$dead" ] && echo kept || echo swept)$([ -d "$s/tmp/ve-box.$$" ] && echo kept || echo swept)" sweptkept; rm -rf "$s/tmp/ve-box.$$"
+check "next run sweeps a killed run's scratch" "$([ -d "$s/tmp/ve-box.$dead.x" ] && echo kept || echo swept)$([ -d "$s/tmp/ve-box.$$.x" ] && echo kept || echo swept)" sweptkept; rm -rf "$s/tmp/ve-box.$$.x"
 # no sandbox (bwrap, sandbox-exec) in PATH: the turn is logged, but no explainer runs (fail closed)
 mkdir -p "$t/nobin"; for f in /usr/bin/* /bin/*; do b=$(basename "$f"); [ "$b" = bwrap ] || [ "$b" = sandbox-exec ] || ln -sf "$f" "$t/nobin/$b" 2>/dev/null; done
 ln -sf "$(readlink -f "$(command -v jq)")" "$t/nobin/jq"   # jq may be a mise shim, not under /usr/bin

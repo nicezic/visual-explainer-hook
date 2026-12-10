@@ -21,7 +21,7 @@ render() { node "$VE/kit/render.mjs" "$src" --no-models 2>&1; }   # --no-models:
 explain() {   # explain <tag> <model> [runner...]
   local tag=$1 model=$2; shift 2
   local page="$id-$tag" J="$D/runs/$id-$tag.jsonl" src="$OUT/$id-$tag.src.html" tmp res out ok
-  tmp=$(scratch_new) || return 1   # removed at the end, or by the next run if this one is killed
+  scratch_new || return 1; tmp=$SCRATCH   # removed at the end, or by the next run if this one is killed
 
   # A fresh session each run with the whole segment: the explainer never sees its own past pages, and the request
   # grows as a prefix of the next. The fixed id keeps that prefix stable.
