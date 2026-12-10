@@ -29,10 +29,11 @@ elif [ -f "$S/models-store.json" ]; then ln -s "$S/models-store.json" "$P/" && o
 if [ -f "$P/auth.json" ]; then ok "auth.json (kept)"
 elif [ -f "$S/auth.json" ]; then
   # API keys only: an OAuth login shares one refresh token with yours, and the box drops the refreshed token (HISTORY mistake 14).
-  ( umask 077; jq 'with_entries(select(.value.type == "api_key"))' "$S/auth.json" >"$P/auth.json" )
-  ok "auth.json: $(jq 'length' "$P/auth.json") API key(s) copied from $S"
-  skipped=$(jq -r '[to_entries[] | select(.value.type != "api_key") | .key] | join(", ")' "$S/auth.json")
-  [ -n "$skipped" ] && echo "        not copied (OAuth logins break when shared): $skipped. Give those an API key in $P/models.json."
+  if ( umask 077; jq 'with_entries(select(.value.type == "api_key"))' "$S/auth.json" >"$P/auth.json.new" ) 2>/dev/null; then
+    mv "$P/auth.json.new" "$P/auth.json"; ok "auth.json: $(jq 'length' "$P/auth.json") API key(s) copied from $S"
+    skipped=$(jq -r '[to_entries[] | select(.value.type != "api_key") | .key] | join(", ")' "$S/auth.json")
+    [ -n "$skipped" ] && echo "        not copied (OAuth logins break when shared): $skipped. Give those an API key in $P/models.json."
+  else rm -f "$P/auth.json.new"; miss "auth.json: $S/auth.json is not valid JSON"; fi
 fi
 if [ -f "$P/settings.json" ]; then ok "settings.json (kept)"
 else
@@ -41,11 +42,18 @@ else
   ok "settings.json, default model: $(jq -r '[.defaultProvider, .defaultModel] | map(. // "?") | join("/")' "$P/settings.json")"
 fi
 
+# The default model runs when there is no models file: its provider needs a key in this profile.
+dp=$(jq -r '.defaultProvider // empty' "$P/settings.json" 2>/dev/null)
+if [ ! -f "$D/models" ] && [ -n "$dp" ]; then
+  if jq -e --arg p "$dp" 'has($p)' "$P/auth.json" >/dev/null 2>&1 || jq -e --arg p "$dp" '.providers[$p].apiKey' "$P/models.json" >/dev/null 2>&1
+  then ok "default provider $dp has a key"; else miss "default provider $dp has no API key in $P (an OAuth login is not copied): add one, or write a models file"; fi
+fi
+
 echo "3. Explainer models: $D/models"
 if [ -f "$D/models" ]; then ok "$(model_lines | wc -l | tr -d ' ') line(s)"
 else ok "none: one explainer on the profile's default model. To compare models, write one '<tag> <provider/model[:effort]>' per line."; fi
 [ -f "$D/contract.md" ] && ok "your instructions: $D/contract.md" || ok "instructions: $H/contract.md (copy it to $D/contract.md to change them)"
-config_check 2>/dev/null && ok "pages: $OUT" || miss "pages: $OUT is inside $D; set VISUAL_EXPLAINER_OUTPUT_DIR elsewhere"
+config_check 2>/dev/null && ok "pages: $OUT" || miss "pages: $OUT nests with the data dir, ~/.pi or this repo ($(tail -1 "$D/run.log")); set VISUAL_EXPLAINER_OUTPUT_DIR elsewhere"
 
 echo "4. Claude Code: add this to ~/.claude/settings.json (merge it into an existing \"hooks\" block):"
 jq -n --arg c "$H/explain.sh" '{hooks: {Stop: [{hooks: [{type: "command", command: $c}]}]}}'

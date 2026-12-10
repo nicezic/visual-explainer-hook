@@ -40,11 +40,16 @@ box_run() {
   esac
 }
 
-# scratch_new: a template, as BSD mktemp ignores TMPDIR without one. It sweeps scratch dirs over an hour old first:
-# a SIGKILLed run cannot remove its own.
+# scratch_new: print this run's scratch dir, named after the run's pid, after removing those of dead runs (a killed run
+# cannot remove its own). `exec sh` makes $PPID this job's pid on bash 3.2 too, which has no $BASHPID.
 scratch_new() {
-  find "${TMPDIR:-/tmp}" -maxdepth 1 -name 've-box.*' -type d -mmin +60 -exec rm -rf {} + 2>/dev/null
-  mktemp -d "${TMPDIR:-/tmp}/ve-box.XXXXXX"
+  local d pid; pid=$(exec sh -c 'echo "$PPID"')
+  for d in "${TMPDIR:-/tmp}"/ve-box.*; do [ -d "$d" ] && ! kill -0 "${d##*.}" 2>/dev/null && rm -rf "$d"; done
+  echo "${TMPDIR:-/tmp}/ve-box.$pid"
 }
-# scratch_fresh <scratch>: reset it to a fresh copy of the pi profile, before every pi call (-L: copy the catalog, not its link)
-scratch_fresh() { rm -rf "$1" && mkdir -m 700 "$1" && cp -RL "$D/pi-agent" "$1/"; }
+# scratch_fresh <scratch>: reset it to a fresh copy of the pi profile, before every pi call. -L copies the catalog, not
+# its link; a dangling link is skipped.
+scratch_fresh() {
+  local f; rm -rf "$1" && mkdir -m 700 "$1" "$1/pi-agent" || return 1
+  for f in "$D/pi-agent"/* "$D/pi-agent"/.[!.]*; do [ -e "$f" ] && cp -RL "$f" "$1/pi-agent/"; done; return 0
+}

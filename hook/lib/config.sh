@@ -16,13 +16,13 @@ model_lines() {   # the first line is the one whose page opens; no file = `defau
   if [ -f "$D/models" ]; then sed 's/#.*//' "$D/models"; echo; else echo default; fi | sed '/^[[:space:]]*$/d'
 }
 
-# config_check: the page dir must not nest with the data dir or ~/.pi either way. Inside: it is read-only in the box.
-# Around: renaming a parent moves them out from under the box's rules.
+# config_check: the page dir is writable in the box, so it must not hold the data dir, ~/.pi or this repo (code that
+# runs unboxed); a page dir inside one of them could not be written. Slashes normalized, so / nests with everything.
 config_check() {
   mkdir -p "$D" "$OUT" "$HOME/.pi"
-  local o p; o=$(readlink -f "$OUT")
-  for p in "$D" "$HOME/.pi"; do p=$(readlink -f "$p")
-    case "$o/" in "$p/"*) ;; *) case "$p/" in "$o/"*) ;; *) continue ;; esac ;; esac
-    echo "$(now) ERROR page dir $OUT and $p nest: explainer skipped" >>"$D/run.log"; return 1
+  local o p; o=$(readlink -f "$OUT") || return 1; o=${o%/}/
+  for p in "$D" "$HOME/.pi" "$H/.."; do p=$(readlink -f "$p") || return 1; p=${p%/}/
+    case "$o" in "$p"*) ;; *) case "$p" in "$o"*) ;; *) continue ;; esac ;; esac
+    echo "$(now) ERROR page dir $OUT and ${p%/} nest: explainer skipped" >>"$D/run.log"; return 1
   done
 }

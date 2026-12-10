@@ -5,10 +5,11 @@ H=$(dirname "$(readlink -f "$0")")
 s=$(mktemp -d); t=$s/visual-explainer-hook; mkdir -p "$t"; trap 'rm -rf "$s"' EXIT   # $t = the data dir under XDG_STATE_HOME=$s
 # stub pi (it runs inside explain.sh's box (bwrap or sandbox-exec), where only runs/ and the page dir keep writes): records stdin + args
 # in runs/; with $t/page it writes a page with no kit marker to the given path; with $t/ok it answers SKIP; else it fails
-mkdir -p "$t/bin" "$t/runs" "$t/pi-agent"; echo '{}' >"$s/catalog.json"; ln -s "$s/catalog.json" "$t/pi-agent/models-store.json"
+mkdir -p "$t/bin" "$t/runs" "$t/pi-agent"; echo '{}' >"$s/catalog.json"; ln -s "$s/catalog.json" "$t/pi-agent/models-store.json"; ln -s "$s/gone" "$t/pi-agent/dangling"
 cat >"$t/bin/pi" <<EOF
 #!/bin/sh
 { echo x >>"\$TMPDIR/pi-agent/models-store.json"; } 2>/dev/null && echo ok >>"$t/runs/catalog"
+[ -f "\$TMPDIR/pi-agent/planted" ] && echo seen >>"$t/runs/planted"; touch "\$TMPDIR/pi-agent/planted"
 cat >"$t/runs/stdin"; printf "%s\n" "\$@" >>"$t/runs/calls"; printf "%s\n" "\$@" >"$t/runs/args"
 p=; for a in "\$@"; do [ "\$p" = --session ] && jq -cn --rawfile s "$t/runs/stdin" '{type:"message",message:{role:"user",content:[{type:"text",text:\$s}]}}' >>"\$a"; p=\$a; done
 if [ -f "$t/modelpage" ]; then p=\$(sed -n 's/^Page source: \([^ ]*\.src\.html\).*/\1/p' "$t/runs/stdin")
@@ -25,7 +26,7 @@ run() {
   [ -n "${4:-}" ] && printf '%s\n' "$4" >>"$t/tr.jsonl"
   jq -n --arg tp "$t/tr.jsonl" --arg r "$3" --arg s "$sid" '{transcript_path:$tp, cwd:"/x", session_id:$s, last_assistant_message:$r}' >"$t/in.json"
   before=$(grep -c '^## turn-' "$t/logs/$sid.md" 2>/dev/null); before=${before:-0}
-  PATH="$t/bin:$PATH" XDG_STATE_HOME="$s" VISUAL_EXPLAINER_OUTPUT_DIR="${out:-$s/out}" EXPLAIN_BG=1 "$H/explain.sh" "$t/in.json" >"$t/out" 2>&1
+  HOME="${home:-$HOME}" PATH="$t/bin:$PATH" XDG_STATE_HOME="$s" VISUAL_EXPLAINER_OUTPUT_DIR="${out:-$s/out}" EXPLAIN_BG=1 "$H/explain.sh" "$t/in.json" >"$t/out" 2>&1
   after=$(grep -c '^## turn-' "$t/logs/$sid.md" 2>/dev/null); echo $(( ${after:-0} - before ))
 }
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 (got $2, want $3)"; fails=$((fails+1)); fi; }
@@ -60,6 +61,12 @@ out=$t/pages; run inside 'pages inside the data dir' "$long" >/dev/null; out=
 check "page dir inside data dir: refused" "$(grep -c "page dir $t/pages and .* nest" "$t/run.log")" 1
 out=$s; run around 'pages around the data dir' "$long" >/dev/null; out=
 check "page dir around data dir: refused" "$(grep -c "page dir $s and .* nest" "$t/run.log")" 1
+out=/; run root 'pages at /' "$long" >/dev/null; out=
+check "page dir / : refused"          "$(grep -c "page dir / and .* nest" "$t/run.log")" 1
+mkdir -p "$s/h"; home=$s/h out=$s/h; run home 'pages around ~/.pi' "$long" >/dev/null; home= out=
+check "page dir around ~/.pi: refused" "$(grep -c "page dir $s/h and .*/.pi nest" "$t/run.log")" 1
+out=$(dirname "$H"); run repo 'pages around the repo' "$long" >/dev/null; out=
+check "page dir around the repo: refused" "$(grep -c "page dir $(dirname "$H") and .* nest" "$t/run.log")" 1
 sid=s2; mkdir -p "$t/logs"; head -c 60000 /dev/zero | tr '\0' x >"$t/logs/s2.md"; run other 'a second session' "$long" >/dev/null
 check "no size cap"                 "$(( $(wc -c <"$t/runs/stdin") > 60000 ))" 1
 check "sessions do not mix"         "$(grep -c 'next ask after compact' "$t/runs/stdin")" 0
@@ -72,6 +79,7 @@ check "run file for status.sh"      "$(grep -l '"type":"session"' "$t"/runs/turn
 sid=s4; rm -f "$t/ok" "$t/runs/calls"; touch "$t/page"; run page 'draw a page' "$long" >/dev/null; rm -f "$t/page"
 check "first call writes only"      "$(grep -A1 -x -e --tools "$t/runs/calls" | grep -v -x -e --tools -e -- | paste -sd' ' -)" "write write,edit"
 check "repair lists the problems"   "$(head -c 27 "$t/runs/stdin")" "The script checked the page"
+check "repair call gets a fresh profile copy" "$(cat "$t/runs/planted" 2>/dev/null | grep -c seen)" 0
 check "repair in the same session"  "$(grep -A1 -x -e --session "$t/runs/calls" | grep -v -x -e --session -e -- | uniq | wc -l | tr -d ' ')" 1
 touch "$t/ok"; run next 'ask after the page' "$long" >/dev/null; rm -f "$t/ok"
 check "page lines reach the next run" "$(grep -c '^→ page: ' "$t/runs/stdin")" 1
@@ -94,9 +102,9 @@ check "wide page dir: no explainer runs" "$(grep -c ran "$t/runs/probe")$([ -s "
 printf 'a minimax/MiniMax-M4:low\nb qwen-token-plan/qwen4-max-preview\n' >"$t/models"   # jobs from the models loop too (no EXIT trap there)
 TMPDIR=$s/tmp run boxed3 'try from the models file' "$long" >/dev/null; rm -f "$t/models"
 check "no scratch dir left behind"  "$(left)" 0
-mkdir -p "$s/tmp/ve-box.killed/pi-agent" "$s/tmp/ve-box.live"; touch -t 202001010000 "$s/tmp/ve-box.killed"   # a SIGKILLed run's, and one still running
+dead=$(sh -c 'echo $$'); mkdir -p "$s/tmp/ve-box.$dead/pi-agent" "$s/tmp/ve-box.$$"   # a killed run's (its pid is gone), and a live one's
 TMPDIR=$s/tmp run sweep 'a turn after a killed run' "$long" >/dev/null
-check "next run sweeps a killed run's scratch" "$([ -d "$s/tmp/ve-box.killed" ] && echo kept || echo swept)$([ -d "$s/tmp/ve-box.live" ] && echo kept || echo swept)" sweptkept
+check "next run sweeps a killed run's scratch" "$([ -d "$s/tmp/ve-box.$dead" ] && echo kept || echo swept)$([ -d "$s/tmp/ve-box.$$" ] && echo kept || echo swept)" sweptkept; rm -rf "$s/tmp/ve-box.$$"
 # no sandbox (bwrap, sandbox-exec) in PATH: the turn is logged, but no explainer runs (fail closed)
 mkdir -p "$t/nobin"; for f in /usr/bin/* /bin/*; do b=$(basename "$f"); [ "$b" = bwrap ] || [ "$b" = sandbox-exec ] || ln -sf "$f" "$t/nobin/$b" 2>/dev/null; done
 ln -sf "$(readlink -f "$(command -v jq)")" "$t/nobin/jq"   # jq may be a mise shim, not under /usr/bin
@@ -111,7 +119,7 @@ printf '#!/bin/sh\ncat >"%s/runs/stdin"; printf "%%s\\n" "$@" >"%s/runs/args"; [
 printf '# comment\nm4-l minimax/MiniMax-M4:low   # note\n\nqwen4 qwen-token-plan/qwen4-max-preview' >"$t/models"; rm -f "$t/ok"
 run models 'ask with a models file' "$long" >/dev/null
 check "models file runs each line"  "$(grep -c 'Error: stub pi failed' "$t/out")" 2
-check "end-of-line comment ignored" "$(grep -c 'not found' "$t/out")" 0
+check "comments are not lines or runners" "$(ls "$t/runs" | grep -c -- '-#')$(grep -c 'No such file' "$t/out")" 00
 # two lines both draw pages: only the first line's page opens (the stub reads stdin to its own temp file, so the parallel lines do not race)
 cat >"$t/bin/pi" <<EOF
 #!/bin/sh
