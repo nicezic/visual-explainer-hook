@@ -64,9 +64,7 @@ When an upstream PR candidate lands upstream, drop our line during the rebase an
 
 ## Setup on a new machine
 
-- Repo root: `pnpm install -D --config.auto-install-peers=false --config.lockfile=false` (playwright-core only, for render's visual check), then `pnpm exec playwright-core install chromium-headless-shell`.
-- Linux: install `bwrap` (bubblewrap with `--overlay-src`/`--tmp-overlay`: 0.12 works, Debian bookworm's 0.8 does not). macOS 12.3+ needs nothing extra: the box is the built-in `sandbox-exec`, and perl stands in for `setsid` and `flock`. Without a box the hook fails closed — the turn is logged, no explainer runs, and an `ERROR` line lands in `run.log`.
-- `jq` and `node`; `hook/stats.sh` needs bash 4+ (`declare -A`), so on macOS a Homebrew bash first in PATH.
-- Point the Claude Code `Stop` hook at `hook/explain.sh`. Data dir: `${XDG_STATE_HOME:-~/.local/state}/visual-explainer-hook`; pages: `$VISUAL_EXPLAINER_OUTPUT_DIR` (default `~/.agents/diagrams`), set in the settings `env`.
-- Give the explainer its pi profile, `<data dir>/pi-agent/`: `models.json` copied from `~/.pi/agent` (keys as `!creds run pi -- printenv <KEY>` commands, never values; for DeepSeek a `modelOverrides` `thinkingLevelMap` that maps off to none, hook/HISTORY.md mistake 13), `settings.json` `{"hideThinkingBlock": true}`, and `models-store.json` as a symlink to `~/.pi/agent/models-store.json` (the sandbox drops pi's writes, so a copy of the catalog never learns new models). Without it every pi run fails on a missing provider.
+- `hook/setup.sh` checks the tools (jq, node, pi, a box: bwrap on Linux, the built-in sandbox-exec on macOS 12.3+; setsid and flock on Linux, perl on macOS; playwright-core), makes the explainer's pi profile `<data dir>/pi-agent/` from `~/.pi/agent` (models.json, API keys only from auth.json, the default model, the catalog as a symlink), and prints the Claude Code `Stop` hook to add. It never overwrites a file or edits `~/.claude/settings.json`. Run it again until it says `Ready.`
+- `hook/stats.sh` needs bash 4+ (`declare -A`): on macOS, a Homebrew bash first in PATH.
+- This machine keeps keys out of the profile: `models.json` holds `!creds run pi -- printenv <KEY>` commands, and DeepSeek needs a `modelOverrides` `thinkingLevelMap` that maps off to none (hook/HISTORY.md mistake 13).
 - Runtime data holds conversation logs: keep it outside this public repo.

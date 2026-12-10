@@ -23,10 +23,10 @@ main turn ends
          1. prompt = last real user prompt from the transcript (compact summaries skipped) + mid-turn messages (queued_command attachments)
          2. free filter: prompt < 5 chars, or a slash command → stop
          3. if the transcript has a new compact summary, append it once as "## compact <uuid>" (this starts a new segment)
-         4. mask key-like strings → append "## turn-<ts>-<pid>" entry to logs/<session_id>.md (flock on .lock)
-         5. for each model line, in parallel, each in a fresh pi session (its own run file):
-              pi -p --model <m> --tools write --no-context-files --agent-dir pi-agent --no-extensions --session runs/<id>-<tag>.jsonl \
-                 --system-prompt <contract.md> --no-skills --append-system-prompt <doc path=…> × 4 (VE SKILL.md + style-guide, kit, motion) \
+         4. mask key-like strings → append "## turn-<ts>-<pid>" entry to logs/<session_id>.md (under a lock on .lock)
+         5. for each model line, in parallel, each in a fresh pi session (its own run file), in the box, on a fresh copy of pi-agent/:
+              pi -p [--model <m>] --tools write --no-context-files --agent-dir <scratch>/pi-agent --no-extensions --session runs/<id>-<tag>.jsonl \
+                 --system-prompt <contract.md: the data dir's, else hook's> --no-skills --append-system-prompt <doc path=…> × 4 (VE SKILL.md + style-guide, kit, motion) \
                  < "<log>the log segment up to this entry</log>" + "Entry: ## <id>" + "Page source: …"
                  (the log holds the whole segment: from the session start or the latest compact summary, with a → page: line per page made)
               → the model calls write once: $VISUAL_EXPLAINER_OUTPUT_DIR/<id>-<tag>.src.html, or replies SKIP (no tool call)
@@ -47,9 +47,14 @@ main turn ends
 
 | Path | What |
 |---|---|
-| `explain.sh` | The hook. All logic lives here. |
+| `explain.sh` | The hook: the flow and its invariants, in about 30 lines. |
+| `lib/platform.sh` | The only Linux/macOS differences: detach, lock, open a page, the box. |
+| `lib/config.sh` | Everything a user sets, with defaults (below). |
+| `lib/log.sh` | Hook JSON + transcript → the session log. |
+| `lib/explainer.sh` | One model line: pi in the box → render → repair → page. |
+| `setup.sh` | First-time setup: checks the tools, makes `pi-agent/`, prints the settings to add. Never edits `~/.claude/settings.json`. |
 | `contract.md` | The explainer's system prompt. It replaces pi's default coding-assistant prompt, whose "inspect files" role made explainers wander. |
-| `test.sh` | Self-check with a stub `pi` (no model calls). Must print `all passed` after every edit to `explain.sh`. |
+| `test.sh` | Self-check with a stub `pi` (no model calls). Must print `all passed` after every edit to `explain.sh` or `lib/`. Each invariant and constraint in the code has a check here. |
 | `status.sh [N]` | The last N runs: time, effort, steps, step-1 cache, reply, files written. `⏳ running (or died)` marks an unfinished run. |
 | `stats.sh [since] [until]` | Per-model scoreboard from `runs/` and the pages: runs, pages, SKIP, failed, repaired, time to a page, steps. |
 | data `logs/<session_id>.md` | Append-only log per Claude session: masked prompt + reply per turn, `## compact` summaries, `→ page:` markers. |
@@ -57,15 +62,16 @@ main turn ends
 | data `run.log`, `usage.log` | One result line per run with render output; one usage JSON line per run. |
 | data `in.XXXXXX` | Hook stdin while a run is in flight; a leftover file means a run is still going or crashed. |
 | data `models` | The lineup (below). |
-| data `pi-agent/` | The explainer's pi profile (`--agent-dir`): `models.json` (providers; keys fetched by `creds`; DeepSeek off → none), `settings.json`, and `models-store.json`, a symlink to the main pi catalog so new models appear. Nothing else in `~/.pi/agent` reaches the explainer. |
+| data `contract.md` | Optional: your instructions for the explainer, in place of `hook/contract.md`. |
+| data `pi-agent/` | The explainer's pi profile (`--agent-dir`): `models.json` (providers; keys fetched by `creds`; DeepSeek off → none), `settings.json` (its `defaultProvider`/`defaultModel` run when there is no `models` file), `auth.json` (API keys only), and `models-store.json`, a symlink to the main pi catalog so new models appear. Nothing else in `~/.pi/agent` reaches the explainer. |
 | `$VISUAL_EXPLAINER_OUTPUT_DIR/turn-*-<tag>.html` | Output pages. |
 
 ## Models (`models` in the data dir)
 
-One `<tag> <model>:<effort> [runner...]` per line, `#` for comments; retired models stay as comments with their numbers. All lines run in parallel and `stats.sh` compares them by tag. No file = `ds4.1f-off` alone.
+One `<tag> <model>:<effort> [runner...]` per line, `#` for comments; retired models stay as comments with their numbers. All lines run in parallel and `stats.sh` compares them by tag; the first line's page opens. No file = one line, `default`, on the profile's default model.
 
 - A new model or effort gets a new tag, `<model>-<effort letter>` (`ds4.1f-l`, `g3.8f-m`), because `stats.sh` compares by tag.
-- Every line runs in the hook's own pi profile, `pi-agent/` in the data dir (HISTORY decision 25): its `models.json` fetches each key from `creds` on every request (MiniMax on the user's subscription, never through OpenRouter), so a pi line needs no runner.
+- Every line runs in the hook's own pi profile, `pi-agent/` in the data dir (HISTORY decision 25), so a pi line needs no runner. Keys: API keys in `auth.json` (setup.sh copies them), or `!command` keys in `models.json` (this machine: `creds`).
 - Speed comes from thinking volume, not model size: thinking off made `m3` usable (first A/B test, 2026-11-14; HISTORY decision 1).
 
 ## Commands
@@ -84,7 +90,7 @@ ls -t "$VISUAL_EXPLAINER_OUTPUT_DIR"/turn-*.html | head   # latest pages
 - **A fresh pi session every run** (HISTORY decision 28): the message is the whole log segment, which only grows, so the previous request is a prefix of the next one and the provider's prefix cache hits; the explainer never sees its own earlier page sources (it copied them), only their `→ page:` lines. The varying text (entry id, page path) goes last.
 - **pi gotchas:** a session file needs a header to open; cwd goes into the system prompt, so the hook runs from the data dir; `--no-context-files` keeps any CLAUDE.md/AGENTS.md out; a contract or doc edit applies from the next run; `--agent-dir pi-agent` plus `--no-extensions` keep the user's `~/.pi/agent` out (a package there once put its rules into the explainer's system prompt), and both are needed: pi's built-in extensions ship in the binary, not in the profile.
 - **Take the reply from `last_assistant_message`,** never from the transcript, which can still hold the previous turn at Stop time.
-- **Tools `write` (plus `edit` in the repair round), never `read` or bash, inside a box (Linux: bwrap; macOS: sandbox-exec):** the log is untrusted input, so the explainer cannot run or read anything, and its writes last only in its run files (`runs/`) and the page dir: the rest of the data dir, `~/.pi` and `/tmp` take them in a throwaway layer, so nothing it writes there (the models file, a runner, a pi extension) runs later (macOS has no overlay: writes there are denied, also inside a page dir that holds them, no tty is writable, and each pi call gets a fresh throwaway copy of its profile in a scratch TMPDIR, deleted when the run ends; with neither box the hook logs `ERROR` and skips the explainer, fail closed); everything it needs is in its system prompt and message; the script renders.
+- **Tools `write` (plus `edit` in the repair round), never `read` or bash, inside a box (Linux: bwrap; macOS: sandbox-exec):** the log is untrusted input, so the explainer cannot run or read anything. It can write only to the page dir, its run files (`runs/`) and a scratch dir that is its TMPDIR and holds a fresh copy of `pi-agent/` for each pi call (pi writes lock files there). The rest is read-only on both OSes, and no tty is writable. A page dir that nests with the data dir or `~/.pi` is refused, and with no box no explainer runs (fail closed). The scratch dir is removed at the end of the run; one a SIGKILL left is swept by the next run after an hour.
 - **Masking** is regex only (sk-, gh tokens, xox, AKIA, AIza, 40+ char base64/hex): a shortcut; upgrade to gitleaks if turns carry secrets.
 
 ## Known limits

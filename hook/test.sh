@@ -5,8 +5,10 @@ H=$(dirname "$(readlink -f "$0")")
 s=$(mktemp -d); t=$s/visual-explainer-hook; mkdir -p "$t"; trap 'rm -rf "$s"' EXIT   # $t = the data dir under XDG_STATE_HOME=$s
 # stub pi (it runs inside explain.sh's box (bwrap or sandbox-exec), where only runs/ and the page dir keep writes): records stdin + args
 # in runs/; with $t/page it writes a page with no kit marker to the given path; with $t/ok it answers SKIP; else it fails
-mkdir -p "$t/bin" "$t/runs" "$t/pi-agent"; cat >"$t/bin/pi" <<EOF
+mkdir -p "$t/bin" "$t/runs" "$t/pi-agent"; echo '{}' >"$s/catalog.json"; ln -s "$s/catalog.json" "$t/pi-agent/models-store.json"
+cat >"$t/bin/pi" <<EOF
 #!/bin/sh
+{ echo x >>"\$TMPDIR/pi-agent/models-store.json"; } 2>/dev/null && echo ok >>"$t/runs/catalog"
 cat >"$t/runs/stdin"; printf "%s\n" "\$@" >>"$t/runs/calls"; printf "%s\n" "\$@" >"$t/runs/args"
 p=; for a in "\$@"; do [ "\$p" = --session ] && jq -cn --rawfile s "$t/runs/stdin" '{type:"message",message:{role:"user",content:[{type:"text",text:\$s}]}}' >>"\$a"; p=\$a; done
 if [ -f "$t/modelpage" ]; then p=\$(sed -n 's/^Page source: \([^ ]*\.src\.html\).*/\1/p' "$t/runs/stdin")
@@ -15,7 +17,7 @@ if [ -f "$t/page" ]; then p=\$(sed -n 's/^Page source: \([^ ]*\.src\.html\).*/\1
   [ -n "\$p" ] && echo '<!doctype html><html><head><title>t</title></head><body><p>x</p></body></html>' >"\$p"; echo done; exit 0; fi
 [ -f "$t/ok" ] && { echo SKIP; exit 0; }; echo "Error: stub pi failed"; exit 1
 EOF
-chmod +x "$t/bin/pi"; for o in xdg-open open; do printf '#!/bin/sh\necho "$@" >>"%s/opens"\n' "$t" >"$t/bin/$o"; chmod +x "$t/bin/$o"; done   # no browser in a test (open: macOS); records each page that would open
+chmod +x "$t/bin/pi"; for o in xdg-open open; do printf '#!/bin/sh\necho "%s $*" >>"%s/opens"\n' "$o" "$t" >"$t/bin/$o"; chmod +x "$t/bin/$o"; done   # no browser in a test (open: macOS); records each page that would open
 fails=0; sid=s1
 # run <name> <prompt> <reply> [extra transcript line]  -> prints the entry count delta in logs/$sid.md
 run() {
@@ -36,6 +38,8 @@ check "normal turn is logged"       "$(run normal 'explain the hook flow' "$long
 check "pi failure lands in run log" "$(grep -c 'Error: stub pi failed' "$t/out")" 1   # one per model line in explain.sh
 check "no page marker on failure"   "$(grep -c '^→ page' "$t/logs/$sid.md")" 0
 run midturn 'first ask' "$long" '{"type":"attachment","attachment":{"type":"queued_command","prompt":"second ask typed mid-turn"}}' >/dev/null
+run stale 'which reply is logged?' 'the reply from the hook' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"STALE transcript reply"}]}}' >/dev/null
+check "reply comes from the hook, not the transcript" "$(grep -c 'the reply from the hook' "$t/logs/$sid.md")$(grep -c STALE "$t/logs/$sid.md")" 10
 check "mid-turn input is captured"  "$(grep -c '(added mid-turn) second ask typed mid-turn' "$t/logs/$sid.md")" 1
 cs='{"type":"user","uuid":"11111111-2222-3333-4444-555555555555","isCompactSummary":true,"message":{"role":"user","content":"Summary of the earlier session"}}'
 run compact 'ask before auto-compact' "$long" "$cs" >/dev/null
@@ -46,13 +50,24 @@ check "ctx starts at the compact"   "$(sed -n 2p "$t/runs/stdin" | grep -c '^## 
 check "ctx drops pre-compact turns" "$(grep -c 'explain the hook flow' "$t/runs/stdin")" 0
 check "contract replaces pi prompt" "$(grep -c -e "^--system-prompt$" -e "^--no-skills$" -e "^Your one job" "$t/runs/args")" 3
 check "VE docs carry their path"    "$(grep -c "^<doc path=\"/" "$t/runs/args")" 4
+check "language line is the last system prompt" "$(grep -B1 -x -e --session "$t/runs/args" | head -1 | cut -c1-40)" "Write the page in the language of the ag"
+check "entry and page path come last" "$(tail -2 "$t/runs/stdin" | cut -d' ' -f1-2 | tr '\n' '|')" "Entry: ##|Page source:|"
+check "profile copy writable, shared catalog not" "$([ -s "$t/runs/catalog" ] && echo writable)$(cat "$s/catalog.json")" "writable{}"
+check "no models file: pi's default model" "$(grep -c -x -e --model "$t/runs/args")" 0
+printf 'Custom rules from the data dir\n' >"$t/contract.md"; run custom 'a turn with my own rules' "$long" >/dev/null; rm "$t/contract.md"
+check "contract.md in the data dir wins" "$(grep -c '^Custom rules from the data dir$' "$t/runs/args")$(grep -c '^Your one job' "$t/runs/args")" 10
+out=$t/pages; run inside 'pages inside the data dir' "$long" >/dev/null; out=
+check "page dir inside data dir: refused" "$(grep -c "page dir $t/pages and .* nest" "$t/run.log")" 1
+out=$s; run around 'pages around the data dir' "$long" >/dev/null; out=
+check "page dir around data dir: refused" "$(grep -c "page dir $s and .* nest" "$t/run.log")" 1
 sid=s2; mkdir -p "$t/logs"; head -c 60000 /dev/zero | tr '\0' x >"$t/logs/s2.md"; run other 'a second session' "$long" >/dev/null
 check "no size cap"                 "$(( $(wc -c <"$t/runs/stdin") > 60000 ))" 1
 check "sessions do not mix"         "$(grep -c 'next ask after compact' "$t/runs/stdin")" 0
 sid=s3; touch "$t/ok"; run first 'first ask in s3' "$long" >/dev/null; run second 'second ask in s3' "$long" >/dev/null
 check "each run sends the whole segment" "$(grep -c 'first ask in s3' "$t/runs/stdin")$(grep -c 'second ask in s3' "$t/runs/stdin")" 11
-check "a fresh session per run"     "$(grep -A1 -x -e --session "$t/runs/args" | tail -1 | grep -c -e '/runs/turn-.*-ds4.1f-off\.jsonl$')" 1
-check "run file for status.sh"      "$(grep -l '"type":"session"' "$t"/runs/turn-*-ds4.1f-off.jsonl | wc -l | awk '{print ($1 >= 2)}')" 1
+check "one fixed session id, for the cache" "$(jq -r 'select(.type=="session") | .id' "$t"/runs/turn-*.jsonl | sort -u | wc -l | tr -d ' ')" 1
+check "a fresh session per run"     "$(grep -A1 -x -e --session "$t/runs/args" | tail -1 | grep -c -e '/runs/turn-.*-default\.jsonl$')" 1
+check "run file for status.sh"      "$(grep -l '"type":"session"' "$t"/runs/turn-*-default.jsonl | wc -l | awk '{print ($1 >= 2)}')" 1
 # tools and the repair round: a page with no kit marker goes back once, with edit, in the same session
 sid=s4; rm -f "$t/ok" "$t/runs/calls"; touch "$t/page"; run page 'draw a page' "$long" >/dev/null; rm -f "$t/page"
 check "first call writes only"      "$(grep -A1 -x -e --tools "$t/runs/calls" | grep -v -x -e --tools -e -- | paste -sd' ' -)" "write write,edit"
@@ -61,6 +76,7 @@ check "repair in the same session"  "$(grep -A1 -x -e --session "$t/runs/calls" 
 touch "$t/ok"; run next 'ask after the page' "$long" >/dev/null; rm -f "$t/ok"
 check "page lines reach the next run" "$(grep -c '^→ page: ' "$t/runs/stdin")" 1
 check "only the shown line opens its page" "$(grep -c . "$t/opens")" 1
+check "opens with the OS opener"     "$(cut -d' ' -f1 "$t/opens" | sort -u)" "$([ "$(uname)" = Darwin ] && echo open || echo xdg-open)"
 check "run file keeps a line range, not the log" "$(jq -r 'select(.type=="message" and .message.role=="user") | .message.content[0].text | select(startswith("<log>")) | startswith("<log> lines ")' "$t"/runs/turn-*.jsonl | sort -u | tr -d "\n")" true
 # a page with a model script: the hook renders with --no-models, so the script never runs in either render (first or repair)
 sid=s6; rm -f "$s/pwned"; touch "$t/modelpage"; run modelpage 'draw a state machine' "$long" >/dev/null; rm -f "$t/modelpage"
@@ -74,10 +90,13 @@ mkdir -p "$s/tmp"; left() { ls -d "$s"/tmp/ve-box.*/pi-agent 2>/dev/null | wc -l
 sid=s5; TMPDIR=$s/tmp run boxed 'try to write outside' "$long" >/dev/null
 check "box drops writes outside"    "$(grep -c ran "$t/runs/probe")$([ -s "$t/models" ] && echo kept || echo dropped)$(cat "$t/pi-agent/models.json" 2>/dev/null | grep -c injected)" 1dropped0
 out=$s; TMPDIR=$s/tmp run boxed2 'try with the page dir above the data dir' "$long" >/dev/null; out=
-check "box holds under a wide page dir" "$(grep -c ran "$t/runs/probe")$([ -s "$t/models" ] && echo kept || echo dropped)$(cat "$t/pi-agent/models.json" 2>/dev/null | grep -c injected)" 2dropped0
+check "wide page dir: no explainer runs" "$(grep -c ran "$t/runs/probe")$([ -s "$t/models" ] && echo kept || echo dropped)$(cat "$t/pi-agent/models.json" 2>/dev/null | grep -c injected)" 1dropped0
 printf 'a minimax/MiniMax-M4:low\nb qwen-token-plan/qwen4-max-preview\n' >"$t/models"   # jobs from the models loop too (no EXIT trap there)
 TMPDIR=$s/tmp run boxed3 'try from the models file' "$long" >/dev/null; rm -f "$t/models"
 check "no scratch dir left behind"  "$(left)" 0
+mkdir -p "$s/tmp/ve-box.killed/pi-agent" "$s/tmp/ve-box.live"; touch -t 202001010000 "$s/tmp/ve-box.killed"   # a SIGKILLed run's, and one still running
+TMPDIR=$s/tmp run sweep 'a turn after a killed run' "$long" >/dev/null
+check "next run sweeps a killed run's scratch" "$([ -d "$s/tmp/ve-box.killed" ] && echo kept || echo swept)$([ -d "$s/tmp/ve-box.live" ] && echo kept || echo swept)" sweptkept
 # no sandbox (bwrap, sandbox-exec) in PATH: the turn is logged, but no explainer runs (fail closed)
 mkdir -p "$t/nobin"; for f in /usr/bin/* /bin/*; do b=$(basename "$f"); [ "$b" = bwrap ] || [ "$b" = sandbox-exec ] || ln -sf "$f" "$t/nobin/$b" 2>/dev/null; done
 ln -sf "$(readlink -f "$(command -v jq)")" "$t/nobin/jq"   # jq may be a mise shim, not under /usr/bin
@@ -107,4 +126,6 @@ run bothopen 'ask with two pages' "$long" >/dev/null; rm -f "$t/page"
 check "two pages, one opens" "$(grep -c . "$t/opens")" 1
 check "opened page is the first line's" "$(grep -c -- '-m4-l' "$t/opens")" 1
 check "second line's page stays closed" "$(grep -c 'qwen4' "$t/opens")" 0
+lk=$(D=$s/lk L=$s/lk/log; mkdir -p "$D"; . "$H/lib/platform.sh"; . "$H/lib/log.sh"; for i in $(seq 30); do echo "line $i" | append & done; wait)
+check "parallel appends never share a line number" "$(sort -u <<<"$lk" | wc -l | tr -d ' ')" 30
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

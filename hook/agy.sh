@@ -19,7 +19,7 @@ while [ $# -gt 0 ]; do case $1 in
   --tools) tools=$2; shift ;;
   --system-prompt|--append-system-prompt) sys+="$2"$'\n'; shift ;;
 esac; shift; done
-A=$(dirname "$J")/../agy-home G=$HOME/.gemini/antigravity-cli
+A=${TMPDIR:-/tmp}/agy-home G=$HOME/.gemini/antigravity-cli
 mkdir -p "$A/.gemini/antigravity-cli" "$A/.gemini/config"
 ln -sf "$G/antigravity-oauth-token" "$G/installation_id" "$A/.gemini/antigravity-cli/"
 printf '{"toolPermission":"always-proceed","autoExecutionPolicy":"always-proceed","allowNonWorkspaceAccess":true,"showFeedbackSurvey":false,"notifications":false}\n' >"$A/.gemini/antigravity-cli/settings.json"
