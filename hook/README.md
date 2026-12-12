@@ -2,7 +2,7 @@
 
 A turn-end hook for a coding agent (today: Claude Code's `Stop`) that hands every finished turn to cheaper "explainer" models.
 Each one draws a human-facing visual-explainer (VE) page for that turn, or answers `SKIP`.
-Status: **pilot POC since 2026-11-14, live on one machine.** Why it is shaped this way, mistakes, open items: [HISTORY.md](HISTORY.md).
+Status: **pilot POC since 2026-11-14, live on one machine.** Why it is shaped this way, mistakes, open items: [docs/HISTORY.md](docs/HISTORY.md). Proposals under review: [docs/proposals/](docs/proposals/).
 
 ## Why use it
 
@@ -37,7 +37,7 @@ main turn ends
 
 ## Where things live
 
-- **Code:** this `hook/` dir of the `visual-explainer-hook` fork. Fork upkeep and new-machine setup: [../README-DOWNSTREAM.md](../README-DOWNSTREAM.md).
+- **Code:** this `hook/` dir of the `visual-explainer-hook` fork. Fork upkeep and new-machine setup: [docs/README-DOWNSTREAM.md](docs/README-DOWNSTREAM.md).
 - **VE:** this fork's `plugins/visual-explainer` (upstream plus the lines listed in the ledger).
 - **Runtime data:** `${XDG_STATE_HOME:-~/.local/state}/visual-explainer-hook`. It holds conversations, so it stays outside this public repo, and off `/tmp` (its cleanup would delete the models file and the logs).
 - **Pages:** `$VISUAL_EXPLAINER_OUTPUT_DIR`, upstream's output variable; default `~/.agents/diagrams`.

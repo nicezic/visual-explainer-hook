@@ -10,7 +10,9 @@
 > **Branch tracking**
 > - `main`: this fork (upstream + our commits on top)
 >
-> What we changed and how to rebase: [README-DOWNSTREAM.md](README-DOWNSTREAM.md)
+> What we changed and how to rebase: [hook/docs/README-DOWNSTREAM.md](hook/docs/README-DOWNSTREAM.md)
+>
+> Proposals under review (e.g. moving the hook to Whiteboard): [hook/docs/proposals/](hook/docs/proposals/)
 <!-- downstream:end -->
 
 <p>

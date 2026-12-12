@@ -1,7 +1,7 @@
 # HISTORY: why the hook is shaped the way it is
 
 Read this before changing anything. It records how the design evolved, the reason behind each decision, and the mistakes an agent already made here, so a new session does not repeat them.
-How it runs now: [README.md](README.md). Fork upkeep: [../README-DOWNSTREAM.md](../README-DOWNSTREAM.md).
+How it runs now: [../README.md](../README.md). Fork upkeep: [README-DOWNSTREAM.md](README-DOWNSTREAM.md).
 
 ## The goal (why this exists)
 

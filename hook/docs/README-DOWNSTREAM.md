@@ -12,8 +12,8 @@ Branches: `main` = ours (upstream + our stack, the fork's default branch) and th
 
 | Path | What |
 |---|---|
-| `hook/` | The Claude Code Stop hook and its docs (`hook/README.md`, `hook/HISTORY.md`). |
-| `README-DOWNSTREAM.md`, `CLAUDE.md` | This ledger and the agent entry point (upstream has neither). |
+| `hook/` | The Claude Code Stop hook (`hook/README.md`) and all downstream docs in `hook/docs/`: this ledger, `HISTORY.md`, `proposals/`. |
+| `CLAUDE.md` | The agent entry point (upstream has none). |
 | `README.md` top block | Between `<!-- downstream:start -->` and `<!-- downstream:end -->`; may conflict only if upstream edits its first lines. |
 
 ## Upstream lines we changed (re-apply the INTENT if a rebase conflicts)
@@ -59,12 +59,12 @@ When an upstream PR candidate lands upstream, drop our line during the rebase an
 1. `git fetch upstream && git rebase upstream/main main`
 2. On a conflict in an upstream file: take upstream's new text, then re-apply the **intent** from the table above in the fewest words. Never keep a stale copy of their old sentence.
 3. `hook/test.sh` must print `all passed`. Render one page through the visual check: `node plugins/visual-explainer/kit/render.mjs <some>.src.html`.
-4. No explainer restart is needed: every run is a fresh pi session, so changed VE docs apply from the next run (`hook/HISTORY.md` decision 28).
+4. No explainer restart is needed: every run is a fresh pi session, so changed VE docs apply from the next run (`hook/docs/HISTORY.md` decision 28).
 5. Update this table, then `git push --force-with-lease origin main`.
 
 ## Setup on a new machine
 
 - `hook/setup.sh` checks the tools (jq, node, pi, a box: bwrap on Linux, the built-in sandbox-exec on macOS 12.3+; setsid and flock on Linux, perl on macOS; playwright-core), makes the explainer's pi profile `<data dir>/pi-agent/` from `~/.pi/agent` (models.json, API keys only from auth.json, the default model, the catalog as a symlink), and prints the Claude Code `Stop` hook to add. It never overwrites a file or edits `~/.claude/settings.json`. Run it again until it says `Ready.`
 - `hook/stats.sh` needs bash 4+ (`declare -A`): on macOS, a Homebrew bash first in PATH.
-- This machine keeps keys out of the profile: `models.json` holds `!creds run pi -- printenv <KEY>` commands, and DeepSeek needs a `modelOverrides` `thinkingLevelMap` that maps off to none (hook/HISTORY.md mistake 13).
+- This machine keeps keys out of the profile: `models.json` holds `!creds run pi -- printenv <KEY>` commands, and DeepSeek needs a `modelOverrides` `thinkingLevelMap` that maps off to none (hook/docs/HISTORY.md mistake 13).
 - Runtime data holds conversation logs: keep it outside this public repo.
